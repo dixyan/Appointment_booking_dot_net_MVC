@@ -5,14 +5,20 @@
         this.selectedSpecialist = null;
         this.selectedService = null;
 
-        this.timeSlots = [
-            '09:00', '09:30', '10:00', '10:30', '11:00', '11:30',
-            '12:00', '12:30', '13:00', '13:30', '14:00', '14:30',
-            '15:00', '15:30', '16:00', '16:30', '17:00', '17:30',
-            '18:00', '18:30', '19:00', '19:30', '20:00'
-        ];
-
         this.init();
+    }
+
+    parseTime(timeStr) {
+        const [h, m] = timeStr.split(':').map(Number);
+        return h * 60 + m;
+    }
+
+    formatTime(minutes) {
+        const h = Math.floor(minutes / 60);
+        const m = minutes % 60;
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        const hour12 = h % 12 || 12;
+        return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`;
     }
 
     init() {
@@ -34,13 +40,10 @@
             this.selectedService = $('#serviceSelect').val();
             this.updateTotalPrice();
             this.updateBookingStatus();
-
             this.updateSpecialist();
-
         });
 
         $('#bookingButton').on('click', () => this.completeBooking());
-
         $('#customerName, #customerPhone, #customerEmail').on('input', () => this.updateBookingStatus());
     }
 
@@ -56,17 +59,11 @@
                 right: 'dayGridMonth',
             },
             dateClick: (info) => {
-
-                document.querySelectorAll('.fc-daygrid-day.selected').forEach(day => {
-                    day.classList.remove('selected');
-                });
+                document.querySelectorAll('.fc-daygrid-day.selected').forEach(day => day.classList.remove('selected'));
                 info.dayEl.classList.add('selected');
-
                 this.selectDate(info.dateStr);
             },
-            validRange: (nowDate) => {
-                return { start: nowDate };
-            }
+            validRange: (nowDate) => ({ start: nowDate })
         });
 
         this.calendar.render();
@@ -75,16 +72,20 @@
     selectDate(dateString) {
         this.selectedDate = dateString;
         this.selectedTime = [];
-
         this.updateBookingDetails();
         this.updateBookingStatus();
         this.tryRenderTimeSlots();
     }
 
+    tryRenderTimeSlots() {
+        if (this.selectedDate && this.selectedSpecialist && this.selectedService) {
+            this.renderTimeSlots();
+        }
+    }
+
     renderTimeSlots() {
         const $timeSlotsContainer = $('#timeSlots');
         const $selectedDateDisplay = $('#selectedDateDisplay');
-
         $timeSlotsContainer.empty();
 
         const date = new Date(this.selectedDate);
@@ -95,80 +96,92 @@
         const specialistName = $('#specialistSelect option:selected').text();
         $('#selectedSpecialistDisplay').text(specialistName);
 
+        const serviceTime = parseInt($('#serviceSelect option:selected').data('price')) || 30;
+
         $.ajax({
             url: 'GetAvailableSlots',
             type: 'GET',
             data: { date: this.selectedDate, specialistId: this.selectedSpecialist },
             success: (response) => {
-                const workingStart = response.workingHoursStart || "09:00";
-                const workingEnd = response.workingHoursEnd || "17:00";
+                const workingStart = response.workingHoursStart || "00:00:00";
+                const workingEnd = response.workingHoursEnd || "00:00:00";
                 const appointments = response.appointments || [];
+                const serviceDuration = response.serviceTime || serviceTime;
 
-                const parseTime = (timeStr) => {
-                    const parts = timeStr.split(':');
-                    return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
-                };
+                const workingStartMinutes = this.parseTime(workingStart);
+                const workingEndMinutes = this.parseTime(workingEnd);
 
-                const workingStartMinutes = parseTime(workingStart);
-                const workingEndMinutes = parseTime(workingEnd);
-
-                const isSlotBooked = (slotTime) => {
-                    const slotMinutes = parseTime(slotTime);
+                const isSlotBooked = (slotStartMinutes) => {
+                    const slotEndMinutes = slotStartMinutes + serviceDuration;
                     return appointments.some(a => {
-                        const start = parseTime(a.appointmentStart);
-                        const end = parseTime(a.appointmentEnd);
-                        return slotMinutes >= start && slotMinutes < end;
+                        const appStart = this.parseTime(a.appointmentStart);
+                        const appEnd = this.parseTime(a.appointmentEnd);
+                        return slotStartMinutes < appEnd && slotEndMinutes > appStart;
                     });
                 };
 
-                $timeSlotsContainer.empty(); 
-
-                this.timeSlots.forEach(time => {
+                for (let slotMinutes = workingStartMinutes; slotMinutes + serviceDuration <= workingEndMinutes; slotMinutes += serviceDuration) {
+                    const timeLabel = this.formatTime(slotMinutes);
                     const $slot = $('<div>')
                         .addClass('time-slot p-1 border rounded text-center text-sm')
-                        .text(time);
+                        .text(timeLabel);
 
-                    const slotMinutes = parseTime(time);
-                    const withinWorkingHours = slotMinutes >= workingStartMinutes && slotMinutes < workingEndMinutes;
-
-                    if (isSlotBooked(time)) {
-                        $slot.addClass('booked bg-yellow-300').text(`${time} (Booked)`);
-                    } else if (withinWorkingHours) {
-                        $slot.addClass('available cursor-pointer').on('click', () => this.selectTime(time, $slot));
-                        if (this.selectedTime === time) {
-                            $slot.addClass('selected bg-green-300');
-                        }
+                    if (isSlotBooked(slotMinutes)) {
+                        $slot.addClass('booked bg-yellow-300').text(`${timeLabel} (Booked)`);
                     } else {
-                        $slot.addClass('unavailable bg-gray-300').text(`${time} (Unavailable)`);
+                        $slot.addClass('available cursor-pointer').on('click', () => this.selectTime(timeLabel, $slot));
+                    }
+
+                    if (this.selectedTime.includes(timeLabel)) {
+                        $slot.addClass('selected bg-green-300');
                     }
 
                     $timeSlotsContainer.append($slot);
-                });
+                }
             }
         });
-
     }
 
-    selectTime(time, $element) {
-        if ($element.hasClass('selected')) {
-            $element.removeClass('selected bg-green-300');
-            this.selectedTime = this.selectedTime.filter(t => t !== time);
-        }
-        else {
-            $element.addClass('selected bg-green-300');
-            if (!this.selectedTime.includes(time)) {
-                this.selectedTime.push(time);
+    selectTime(startTime, $element) {
+        const serviceDuration = parseInt($('#serviceSelect option:selected').data('price')) || 30;
+        const slotInterval = serviceDuration; // assuming each slot = service interval
+        const totalSlotsNeeded = Math.ceil(serviceDuration / slotInterval);
+
+        const allSlots = $('#timeSlots .time-slot');
+        const startMinutes = this.parseTime(startTime);
+
+        let consecutiveSlots = [];
+        for (let i = 0; i < allSlots.length; i++) {
+            const $slot = $(allSlots[i]);
+            const slotTime = $slot.text().split(' ')[0]; 
+            const slotMinutes = this.parseTime(slotTime);
+
+            if (slotMinutes >= startMinutes && !$slot.hasClass('booked')) {
+                consecutiveSlots.push($slot);
+                if (consecutiveSlots.length === totalSlotsNeeded) break;
             }
         }
+
+        if (consecutiveSlots.length < totalSlotsNeeded) {
+            alert('Not enough consecutive slots available for this service.');
+            return;
+        }
+
+        $('#timeSlots .time-slot.selected').removeClass('selected bg-green-300');
+        this.selectedTime = [];
+
+        consecutiveSlots.forEach($slot => {
+            $slot.addClass('selected bg-green-300');
+            const timeLabel = $slot.text().split(' ')[0];
+            this.selectedTime.push(timeLabel);
+        });
 
         this.updateBookingDetails();
         this.updateBookingStatus();
     }
 
-
     updateSpecialist() {
         const serviceId = this.selectedService;
-
         $.ajax({
             url: 'GetSpecialist',
             type: 'GET',
@@ -183,7 +196,6 @@
                         .val(specialist.SpecialistId)
                         .text(`${specialist.Name} - ${specialist.Speciality} ($${specialist.Charges})`)
                         .attr('data-price', specialist.Charges);
-
                     $select.append(option);
                 });
 
@@ -196,17 +208,10 @@
         });
     }
 
-    tryRenderTimeSlots() {
-        if (this.selectedDate && this.selectedSpecialist) {
-            this.renderTimeSlots();
-        }
-    }
-
     updateService() {
         $.ajax({
             url: 'GetService',
             type: 'GET',
-            
             dataType: 'json',
             success: (response) => {
                 const $select = $('#serviceSelect');
@@ -217,21 +222,19 @@
                         .val(service.ServiceId)
                         .text(`${service.ServiceType} ($${service.Charge})`)
                         .attr('data-price', service.Charge);
-
                     $select.append(option);
                 });
+
+                this.selectedService = $('#serviceSelect').val();
+                this.updateTotalPrice();
             }
         });
-        
-        this.selectedService = $('#serviceSelect').val();
-        this.updateTotalPrice();
     }
 
     updateTotalPrice() {
         const specialistPrice = parseInt($('#specialistSelect option:selected').data('price')) || 0;
         const servicePrice = parseInt($('#serviceSelect option:selected').data('price')) || 0;
-        const total = specialistPrice + servicePrice;
-        $('#totalPrice').text(`$${Math.max(0, total)}`);
+        $('#totalPrice').text(`$${Math.max(0, specialistPrice + servicePrice)}`);
     }
 
     updateBookingDetails() {
@@ -240,12 +243,9 @@
             $('#bookingDate').text(date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }));
         } else $('#bookingDate').text('Not selected');
 
-        $('#bookingTime').text(
-            this.selectedTime.length > 0
-                ? this.selectedTime.join(', ')
-                : 'Not selected'
-        );
-
+        $('#bookingTime').text(this.selectedTime.length > 0
+            ? `${this.selectedTime[0]} - ${this.selectedTime[this.selectedTime.length - 1]}`
+            : 'Not selected');
     }
 
     updateBookingStatus() {
@@ -255,7 +255,7 @@
         if (!this.selectedDate) {
             statusElement.text('Please select a date to continue');
             bookingButton.prop('disabled', true);
-        } else if (!this.selectedTime || this.selectedTime.length === 0) {
+        } else if (!this.selectedTime.length) {
             statusElement.text('Please select a time slot');
             bookingButton.prop('disabled', true);
         } else if (!this.selectedSpecialist) {
@@ -288,9 +288,17 @@
             return;
         }
 
+        const serviceTime = parseInt($('#serviceSelect option:selected').data('price')) || 30;
+        const slotInterval = serviceTime;
+        const startSlot = this.selectedTime[0];
+        const startMinutes = this.parseTime(startSlot);
+        const endMinutes = startMinutes + slotInterval * this.selectedTime.length;
+        const endSlot = this.formatTime(endMinutes);
+
         const bookingData = {
             Date: this.selectedDate,
-            Time: this.selectedTime,
+            StartTime: startSlot,
+            EndTime: endSlot,
             Specialist: parseInt(this.selectedSpecialist),
             Service: parseInt(this.selectedService),
             Customer: {
@@ -302,8 +310,6 @@
             Notes: $('#notes').val()
         };
 
-        console.log(bookingData, 'hello');
-
         const $button = $('#bookingButton');
         const originalText = $button.text();
         $button.text('Processing...').prop('disabled', true);
@@ -314,10 +320,8 @@
             contentType: 'application/json',
             data: JSON.stringify(bookingData),
             success: (response) => {
-                alert(`Booking confirmed!\n\nDate: ${new Date(this.selectedDate).toLocaleDateString()}\nTime: ${this.selectedTime}\nTotal: ${bookingData.TotalPrice}\n\nConfirmation sent to ${bookingData.Customer.Email}`);
-
+                alert(`Booking confirmed!\n\nDate: ${new Date(this.selectedDate).toLocaleDateString()}\nTime: ${startSlot} - ${endSlot}\nTotal: ${bookingData.TotalPrice}\n\nConfirmation sent to ${bookingData.Customer.Email}`);
                 window.location.href = '/home/Form';
-
                 $button.text(originalText).prop('disabled', false);
             },
             error: () => {
@@ -326,7 +330,6 @@
             }
         });
     }
-
 }
 
 $(document).ready(() => {

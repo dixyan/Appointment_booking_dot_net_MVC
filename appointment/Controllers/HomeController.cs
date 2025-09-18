@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Data.SqlClient;
 using System.Data;
 using System.Diagnostics;
+using System.Text.Json;
 using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace appointment.Controllers
@@ -17,7 +18,7 @@ namespace appointment.Controllers
         {
             _context = context;
         }
-
+        
         public IActionResult GetAvailableSlots(DateOnly date, int specialistId)
         {
             try
@@ -28,7 +29,8 @@ namespace appointment.Controllers
                 {
                     workingHoursStart = bookedSlots.FirstOrDefault()?.WorkingHoursStart,
                     workingHoursEnd = bookedSlots.FirstOrDefault()?.WorkingHoursEnd,
-                    appointments = bookedSlots.Select(b => new { b.AppointmentStart, b.AppointmentEnd }).ToList()
+                    appointments = bookedSlots.Select(b => new { b.AppointmentStart, b.AppointmentEnd }).ToList(),
+                    serviceTime = bookedSlots.FirstOrDefault()?.ServiceTime
                 });
             }
             catch (Exception ex)
@@ -41,24 +43,18 @@ namespace appointment.Controllers
         {
             if (bookingData == null)
                 return Json(new { success = false, error = "Invalid booking data." });
+            
 
             try
             {
-                var table = new DataTable();
-                table.Columns.Add("StartTime", typeof(TimeSpan));
-                foreach (var t in bookingData.Time)
-                {
-                    table.Rows.Add(TimeSpan.Parse(t));
-                }
-
                 DynamicParameters parameters = new();
                 parameters.Add("@CustomerName", bookingData.Customer.Name, DbType.String);
                 parameters.Add("@CustomerPhone", bookingData.Customer.Phone, DbType.String);
                 parameters.Add("@CustomerEmail", bookingData.Customer.Email, DbType.String);
                 parameters.Add("@SpecialistId", bookingData.Specialist, DbType.Int32);
                 parameters.Add("@ServiceId", bookingData.Service, DbType.Int32);
-                parameters.Add("@AppointmentDate", DateTime.Parse(bookingData.Date), DbType.Date);
-                parameters.Add("@StartTime", table.AsTableValuedParameter("TimeList"));
+                parameters.Add("@AppointmentDate",bookingData.Date, DbType.Date);
+                parameters.Add("@StartTime", JsonSerializer.Serialize(bookingData.Time));
                 parameters.Add("@TotalPrice", decimal.Parse(bookingData.TotalPrice.Replace("$", "")), DbType.Decimal);
                 parameters.Add("@Status", "booked", DbType.String);
                 parameters.Add("@Notes", bookingData.Notes, DbType.String);
